@@ -203,15 +203,23 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
     }, []);
 
     const acknowledgeWatch = React.useCallback((watch) => {
-        if (!watch?.loaded) return;
+        if (!watch?.loaded || watch.acknowledged) return;
         const { id } = watch;
         if (pendingSeenRequestsRef.current.has(id)) return;
 
         const request = (async () => {
             try {
-                const res = await authenticatedFetch(`/api/results/${id}/seen`, { method: 'POST' });
+                const res = await authenticatedFetch(`/api/results/${id}/seen`, { method: 'POST', keepalive: true });
                 if (!res.ok) throw new Error(`Failed to mark watch as seen: ${res.status}`);
+                watch.acknowledged = true;
                 setNewCounts(prev => ({ ...prev, [id]: 0 }));
+                if (viewedWatchRef.current === watch) {
+                    setSelectedResults(previous => previous?.map(item =>
+                        item.isNew || item.isUpdated || item.newType === 'updated'
+                            ? { ...item, isNew: false, isUpdated: false, newType: 'new' }
+                            : item
+                    ) ?? null);
+                }
             } catch (err) {
                 console.error('Error marking watch as seen:', err);
             } finally {
@@ -221,11 +229,21 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
         pendingSeenRequestsRef.current.set(id, request);
     }, [authenticatedFetch]);
 
-    // Leaving the watchlist for another app view also acknowledges the open watch.
-    useEffect(() => () => {
-        acknowledgeWatch(viewedWatchRef.current);
-        viewedWatchRef.current = null;
-        resultsRequestVersionRef.current += 1;
+    useEffect(() => {
+        const acknowledgeOpenWatch = () => acknowledgeWatch(viewedWatchRef.current);
+        const handleVisibilityChange = () => {
+            if (document.hidden) acknowledgeOpenWatch();
+            else if (viewedWatchRef.current) viewedWatchRef.current.acknowledged = false;
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('pagehide', acknowledgeOpenWatch);
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            window.removeEventListener('pagehide', acknowledgeOpenWatch);
+            acknowledgeOpenWatch();
+            viewedWatchRef.current = null;
+            resultsRequestVersionRef.current += 1;
+        };
     }, [acknowledgeWatch]);
 
     const fetchWatchResults = React.useCallback(async (id, page = 1, {
@@ -980,27 +998,26 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
                     >
                         Add CN
                     </button>
+                    <button
+                        type="button"
+                        className="run-now-btn"
+                        onClick={runNow}
+                        disabled={
+                            currentQueueItem?.id === 'runAll' ||
+                            searchQueue.some(q => q.id === 'runAll') ||
+                            isGlobalRunning ||
+                            watchlist.length === 0
+                        }
+                    >
+                        {currentQueueItem?.id === 'runAll'
+                            ? `${currentQueueItem.progress || 'Starting...'}`
+                            : searchQueue.some(q => q.id === 'runAll')
+                                ? 'Queued'
+                                : isGlobalRunning
+                                    ? 'Background...'
+                                    : <><Icon name="run" /> Run All</>}
+                    </button>
                 </form>
-                <button
-                    className="run-now-btn"
-                    onClick={runNow}
-                    disabled={
-                        currentQueueItem?.id === 'runAll' ||
-                        searchQueue.some(q => q.id === 'runAll') ||
-                        isGlobalRunning ||
-                        watchlist.length === 0
-                    }
-                >
-                    {currentQueueItem?.id === 'runAll'
-                        ? `${currentQueueItem.progress || 'Starting...'}`
-                        : searchQueue.some(q => q.id === 'runAll')
-                            ? 'Queued'
-                            : isGlobalRunning
-                                ? 'Background...'
-                                : <><Icon name="run" /> Run All</>}
-                </button>
-
-
             </div>
 
             {/* Search Queue Status */}
@@ -1321,7 +1338,7 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
                                         ? 'Searching...'
                                         : searchQueue.some(q => q.id === selectedId)
                                             ? 'Queued'
-                                            : <><Icon name="refresh" /> Run Search</>}
+                                            : <><Icon name="refresh" /><span className="watch-wide-label">Run Search</span><span className="watch-short-label" aria-hidden="true">Run</span></>}
                                 </button>
                                 <button
                                     className={`action-btn email-toggle-btn ${emailSettings[selectedId] ? 'email-on' : 'email-off'}`}
@@ -1397,7 +1414,7 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
                     {selectedResults && (
                         <>
                             {/* Filter Input */}
-                            <div className="results-filter">
+                            <div className="results-filter watch-results-filter">
                                 <input
                                     type="text"
                                     placeholder="Filter results by title..."
@@ -1408,28 +1425,26 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
 
                                 />
 
+                                {(resultFilter || sourceFilter !== 'All') && (
+                                    <button
+                                        type="button"
+                                        className="clear-filter-btn"
+                                        onClick={() => { setResultFilter(''); setSourceFilter('All'); setCurrentPage(1); }}
+                                    >
+                                        <Icon name="close" /> Clear
+                                    </button>
+                                )}
                                 <select
                                     aria-label="Filter by marketplace"
                                     value={sourceFilter}
                                     onChange={(e) => { setSourceFilter(e.target.value); setCurrentPage(1); }}
                                     className="search-input"
-
                                 >
                                     <option value="All">All Websites</option>
                                     {resultSources.map(source => (
                                         <option key={source} value={source}>{source}</option>
                                     ))}
                                 </select>
-
-                                {(resultFilter || sourceFilter !== 'All') && (
-                                    <button
-                                        className="clear-filter-btn"
-                                        onClick={() => { setResultFilter(''); setSourceFilter('All'); setCurrentPage(1); }}
-                                        style={{ marginLeft: '10px' }}
-                                    >
-                                        <Icon name="close" /> Clear
-                                    </button>
-                                )}
                                 <select
                                     aria-label="Sort results"
                                     value={sortBy}
@@ -1443,8 +1458,11 @@ const WatchlistManager = ({ authenticatedFetch, onBlock, onFavoriteToggle, taoba
                                     <option value="priceHigh">Sort: Price High→Low</option>
                                     <option value="priceLow">Sort: Price Low→High</option>
                                 </select>
-                                <button type="button" className="view-mode-btn" onClick={switchResultMode}>
-                                    <Icon name="list" /> {resultMode === 'scroll' ? 'Paged view' : 'Infinite scroll'}
+                                <button type="button" className="view-mode-btn" onClick={switchResultMode}
+                                    aria-label={resultMode === 'scroll' ? 'Paged view' : 'Infinite scroll'}>
+                                    <Icon name="list" />
+                                    <span className="watch-wide-label">{resultMode === 'scroll' ? 'Paged view' : 'Infinite scroll'}</span>
+                                    <span className="watch-short-label" aria-hidden="true">{resultMode === 'scroll' ? 'Paged' : 'Scroll'}</span>
                                 </button>
                             </div>
                             {visiblePages.map(([page, items]) => (

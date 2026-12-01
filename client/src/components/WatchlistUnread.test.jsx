@@ -113,12 +113,35 @@ describe('watch unread lifecycle', () => {
 
         fireEvent.click(screen.getByRole('button', { name: /^Other watch/ }));
         await screen.findByText('Other result');
-        expect(api.fetch).toHaveBeenCalledWith('/api/results/a/seen', { method: 'POST' });
+        expect(api.fetch).toHaveBeenCalledWith('/api/results/a/seen', { method: 'POST', keepalive: true });
         fireEvent.click(screen.getByRole('button', { name: /^First watch/ }));
         expect((await screen.findByText('New item 1')).closest('a')).not.toHaveClass('is-new');
         expect(screen.getByText('Updated favorite').closest('a')).not.toHaveClass('is-updated');
         const lastRequest = api.resultCalls().at(-1)[0];
         expect(lastRequest).not.toContain('filter=');
+    });
+
+    it.each(['pagehide', 'visibilitychange'])('acknowledges a loaded watch on %s', async event => {
+        const api = createApi();
+        const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+        try {
+            const { unmount } = render(<WatchlistManager authenticatedFetch={api.fetch} />);
+            fireEvent.click(await screen.findByText('First watch'));
+            const listing = (await screen.findByText('New item 1')).closest('a');
+            expect(listing).toHaveClass('is-new');
+
+            visibility.mockReturnValue(true);
+            fireEvent(event === 'pagehide' ? window : document, new Event(event));
+            await waitFor(() => expect(listing).not.toHaveClass('is-new'));
+            expect(screen.queryByText('25 NEW')).not.toBeInTheDocument();
+
+            fireEvent(window, new Event('pagehide'));
+            unmount();
+            const seenCalls = api.fetch.mock.calls.filter(([url]) => url === '/api/results/a/seen');
+            expect(seenCalls).toEqual([['/api/results/a/seen', { method: 'POST', keepalive: true }]]);
+        } finally {
+            visibility.mockRestore();
+        }
     });
 
     it.each([true, false])('appends page divisions and supports returning to paged view (server pagination: %s)', async (paginated) => {
@@ -163,6 +186,7 @@ describe('watch unread lifecycle', () => {
         render(<WatchlistManager authenticatedFetch={api.fetch} />);
         fireEvent.click(await screen.findByText('First watch'));
         await waitFor(() => expect(resolveFirst).toBeTypeOf('function'));
+        fireEvent(window, new Event('pagehide'));
         fireEvent.click(screen.getByRole('button', { name: /^Other watch/ }));
         await screen.findByText('Other result');
         await act(async () => resolveFirst({ ok: true, json: async () => [makeItem('Late result', { isNew: true })] }));
