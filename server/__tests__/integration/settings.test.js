@@ -33,6 +33,7 @@ describe('Settings', () => {
             expect(settings.loginEnabled).toBe(false);
             expect(settings.smtpPort).toBe(587);
             expect(settings.ntfyServer).toBe('https://ntfy.sh');
+            expect(settings.ntfyPriority).toBe(5);
         });
 
         test('returns enabledSites defaults', () => {
@@ -182,6 +183,14 @@ describe('Settings', () => {
         test('rejects non-HTTPS and non-allowlisted ntfy origins', async () => {
             await expect(Settings.update({ ntfyServer: 'http://ntfy.sh' })).rejects.toThrow('HTTPS');
             await expect(Settings.update({ ntfyServer: 'https://example.com' })).rejects.toThrow('allowlisted');
+        });
+
+        test('stores a valid ntfy priority and rejects values outside the supported range', async () => {
+            await Settings.update({ ntfyPriority: 2 });
+            Settings._resetCache();
+            expect(Settings.get().ntfyPriority).toBe(2);
+            await expect(Settings.update({ ntfyPriority: 6 })).rejects.toThrow('ntfyPriority');
+            await expect(Settings.update({ ntfyPriority: 2.5 })).rejects.toThrow('ntfyPriority');
         });
 
         test('never returns recoverable credentials from a settings update', async () => {

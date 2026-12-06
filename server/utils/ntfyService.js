@@ -79,15 +79,15 @@ function validWebUrl(value) {
 const NtfyService = {
     validateDestination,
 
-    send: async (title, message, priority = 'default', tags = [], options = {}) => {
+    send: async (title, message, tags = [], options = {}) => {
         const settings = Settings.get();
         if (!settings.ntfyEnabled || !settings.ntfyTopic) return false;
 
         try {
             const destination = await validateDestination(settings.ntfyServer || 'https://ntfy.sh');
-            const priorities = { max: 5, urgent: 5, high: 4, default: 3, low: 2, min: 1 };
-            let normalizedPriority = typeof priority === 'string' ? (priorities[priority.toLowerCase()] || Number(priority)) : priority;
-            if (!Number.isInteger(normalizedPriority) || normalizedPriority < 1 || normalizedPriority > 5) normalizedPriority = 3;
+            const configuredPriority = settings.ntfyPriority;
+            const priority = Number.isInteger(configuredPriority) && configuredPriority >= 1 && configuredPriority <= 5
+                ? configuredPriority : 5;
             const click = validWebUrl(options.click);
             const actions = Array.isArray(options.actions) ? options.actions
                 .map(action => ({ ...action, url: validWebUrl(action?.url) }))
@@ -104,7 +104,7 @@ const NtfyService = {
                 const response = await fetch(destination.url, {
                     method: 'POST', redirect: 'error', signal: controller.signal,
                     dispatcher,
-                    body: JSON.stringify({ topic: String(settings.ntfyTopic).slice(0, 128), message: String(message).slice(0, 4096), title: String(title).slice(0, 256), priority: normalizedPriority, tags: Array.isArray(tags) ? tags.slice(0, 5) : [], ...(click ? { click } : {}), ...(actions.length ? { actions } : {}) }),
+                    body: JSON.stringify({ topic: String(settings.ntfyTopic).slice(0, 128), message: String(message).slice(0, 4096), title: String(title).slice(0, 256), priority, tags: Array.isArray(tags) ? tags.slice(0, 5) : [], ...(click ? { click } : {}), ...(actions.length ? { actions } : {}) }),
                     headers: { 'Content-Type': 'application/json' }
                 });
                 if (!response.ok) throw new Error(`Ntfy returned status ${response.status}`);
@@ -126,7 +126,7 @@ const NtfyService = {
         const message = `Found ${count} new item(s) for "${watchName}"!\n` + newItems.slice(0, 3).map(i => `• ${i.title} (${i.price})`).join('\n') + (count > 3 ? `\n...and ${count - 3} more` : '');
         const linkedItems = newItems.map(item => ({ ...item, link: validWebUrl(item.link) })).filter(item => item.link).slice(0, 3);
         const actions = linkedItems.map((item, index) => ({ action: 'view', label: linkedItems.length === 1 ? 'Open listing' : `Open ${index + 1}`, url: item.link, clear: true }));
-        return NtfyService.send(title, message, 5, ['rotating_light', 'warning'], { click: linkedItems[0]?.link, actions });
+        return NtfyService.send(title, message, ['rotating_light', 'warning'], { click: linkedItems[0]?.link, actions });
     },
 
     _createPinnedLookup: createPinnedLookup

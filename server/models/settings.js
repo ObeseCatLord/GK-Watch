@@ -5,7 +5,7 @@ const Encryption = require('../utils/encryption');
 const DEFAULT_SETTINGS = {
     email: '', emailEnabled: false, smtpHost: '', smtpPort: 587, smtpUser: '', smtpPass: '',
     baseUrl: 'http://localhost:5173', loginEnabled: false, loginPassword: '',
-    ntfyEnabled: false, ntfyTopic: '', ntfyServer: 'https://ntfy.sh',
+    ntfyEnabled: false, ntfyTopic: '', ntfyServer: 'https://ntfy.sh', ntfyPriority: 5,
     enabledSites: { mercari: true, yahoo: true, paypay: true, fril: true, surugaya: true, taobao: false, goofish: false, mandarake: false },
     strictFiltering: { mercari: true, yahoo: true, paypay: true, fril: true, surugaya: true, taobao: true, goofish: true, mandarake: true },
     allowYahooInternationalShipping: false,
@@ -150,6 +150,9 @@ function validateUpdate(input) {
             break;
         }
         case 'ntfyTopic': validated.ntfyTopic = requireString(value, key, 128); break;
+        case 'ntfyPriority':
+            if (!Number.isInteger(value) || value < 1 || value > 5) throw new Error('ntfyPriority must be an integer from 1 to 5');
+            validated.ntfyPriority = value; break;
         case 'loginPassword':
             validated.loginPassword = requireString(value, key, 1024);
             if (value && value.length < 12) throw new Error('Password must be at least 12 characters long');

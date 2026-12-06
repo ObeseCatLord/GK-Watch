@@ -89,14 +89,17 @@ describe('notification settings saving', () => {
         expect(api.testsSent[0]).toMatchObject({ email: 'new@example.com', smtpHost: 'new.example.com', smtpPort: 587 });
     });
 
-    test('immediately testing ntfy saves the new topic and server first', async () => {
+    test('immediately testing ntfy saves the new topic, server and priority first', async () => {
         const api = fixture();
         const view = await openOptions(api);
         change(view, 'ntfyTopic', 'new-topic');
         change(view, 'ntfyServer', 'https://notifications.example.com');
+        fireEvent.change(screen.getByLabelText('Notification priority'), { target: { value: '2' } });
         fireEvent.click(screen.getByRole('button', { name: /Send Test Notification/ }));
         await waitFor(() => expect(api.testsSent).toHaveLength(1));
-        expect(api.testsSent[0]).toMatchObject({ ntfyTopic: 'new-topic', ntfyServer: 'https://notifications.example.com' });
+        expect(api.testsSent[0]).toMatchObject({
+            ntfyTopic: 'new-topic', ntfyServer: 'https://notifications.example.com', ntfyPriority: 2
+        });
     });
 
     test('shows rejected saves and does not send a test using old settings', async () => {

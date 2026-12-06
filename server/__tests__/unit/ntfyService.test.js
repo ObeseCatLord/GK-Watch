@@ -20,6 +20,7 @@ jest.mock('../../models/settings', () => ({
 }));
 
 const NtfyService = require('../../utils/ntfyService');
+const Settings = require('../../models/settings');
 
 describe('NtfyService priority alerts', () => {
     beforeEach(() => {
@@ -37,11 +38,20 @@ describe('NtfyService priority alerts', () => {
         ]);
 
         const payload = JSON.parse(global.fetch.mock.calls[0][1].body);
+        expect(payload.priority).toBe(5);
         expect(payload.click).toBe('https://store.example/item/1');
         expect(payload.actions).toEqual([
             expect.objectContaining({ action: 'view', label: 'Open 1', url: 'https://store.example/item/1' }),
             expect.objectContaining({ action: 'view', label: 'Open 2', url: 'https://store.example/item/2' })
         ]);
+    });
+
+    test('uses the saved priority for watch alerts and test messages', async () => {
+        const settings = { ...Settings.get(), ntfyPriority: 2 };
+        Settings.get.mockReturnValueOnce(settings).mockReturnValueOnce(settings);
+        await NtfyService.sendPriorityAlert('Touhou', [{ title: 'New kit', price: '¥1,000' }]);
+        await NtfyService.send('GK Watcher Test', 'Test notification');
+        expect(global.fetch.mock.calls.map(([, options]) => JSON.parse(options.body).priority)).toEqual([2, 2]);
     });
 
     test('omits links when no item has a valid web URL', async () => {
@@ -80,7 +90,6 @@ describe('NtfyService priority alerts', () => {
     });
 
     test('rejects private ntfy destinations before sending', async () => {
-        const Settings = require('../../models/settings');
         Settings.get.mockReturnValueOnce({ ntfyEnabled: true, ntfyTopic: 'test-topic', ntfyServer: 'https://127.0.0.1/notify' });
         await expect(NtfyService.send('Title', 'Message')).resolves.toBe(false);
         expect(global.fetch).not.toHaveBeenCalled();

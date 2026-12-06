@@ -238,9 +238,10 @@ const OptionsManager = ({ authenticatedFetch }) => {
 
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
+        const isNumeric = type === 'number' || name === 'ntfyPriority';
         const newSettings = {
             ...settings,
-            [name]: type === 'checkbox' ? checked : type === 'number' && value !== '' ? Number(value) : value
+            [name]: type === 'checkbox' ? checked : isNumeric && value !== '' ? Number(value) : value
         };
         setSettings(newSettings);
         triggerAutoSave({ [name]: newSettings[name] });
@@ -1101,6 +1102,18 @@ const OptionsManager = ({ authenticatedFetch }) => {
                     />
                 </div>
 
+                <div className="option-row">
+                    <label htmlFor="ntfy-priority">Notification priority</label>
+                    <select id="ntfy-priority" name="ntfyPriority" value={settings.ntfyPriority ?? 5}
+                        onChange={handleChange}>
+                        <option value={1}>1 (Minimum)</option>
+                        <option value={2}>2 (Low)</option>
+                        <option value={3}>3 (Default)</option>
+                        <option value={4}>4 (High)</option>
+                        <option value={5}>5 (Maximum)</option>
+                    </select>
+                </div>
+
                 <button
                     className={`test-email-btn ${ntfyTestStatus}`}
                     onClick={sendTestNtfy}
@@ -1110,7 +1123,7 @@ const OptionsManager = ({ authenticatedFetch }) => {
                     {ntfyTestStatus === 'sending' ? 'Sending...' :
                         ntfyTestStatus === 'success' ? 'Sent!' :
                             ntfyTestStatus === 'error' ? 'Failed' :
-                                'Send Test Notification (Priority 5)'}
+                                'Send Test Notification'}
                 </button>
             </div>
 
