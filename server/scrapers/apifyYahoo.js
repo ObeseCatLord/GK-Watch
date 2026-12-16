@@ -31,6 +31,15 @@ function eligible(item) {
     return item.active !== false && item.enabledSites?.yahoo !== false;
 }
 
+function mapAuction(row, allowInternational) {
+    return mapNativeListing([{
+        ...row,
+        isFixedPrice: String(row.isFixedPrice).toLowerCase() === 'true',
+        isShoppingItem: String(row.isShoppingItem).toLowerCase() === 'true',
+        isFleamarketItem: String(row.isFleamarketItem).toLowerCase() === 'true'
+    }], allowInternational, 'yahoo');
+}
+
 function collect(rows, terms, allowInternational) {
     const found = new Map(terms.map(term => [term, []]));
     for (const row of rows) {
@@ -40,13 +49,7 @@ function collect(rows, terms, allowInternational) {
         }
         if (String(row.isSold).toLowerCase() === 'true' || !(Date.parse(row.endTime) > Date.now()) ||
             !matchesQuery(row.title, parseQuery(row.searchQuery), true)) continue;
-        const items = mapNativeListing([{
-            ...row,
-            isFixedPrice: String(row.isFixedPrice).toLowerCase() === 'true',
-            isShoppingItem: String(row.isShoppingItem).toLowerCase() === 'true',
-            isFleamarketItem: String(row.isFleamarketItem).toLowerCase() === 'true'
-        }], allowInternational, 'yahoo');
-        found.get(row.searchQuery).push(...items);
+        found.get(row.searchQuery).push(...mapAuction(row, allowInternational));
     }
     return found;
 }
@@ -67,16 +70,62 @@ function forWatch(matches, item) {
     return (item.terms || [item.term]).flatMap(term => Object.hasOwn(matches, term) ? matches[term] : []);
 }
 
-async function request(key, path, input) {
+async function request(key, path, input, signal) {
+    const timeout = AbortSignal.timeout(65000);
     const response = await fetch('https://api.apify.com/v2/' + path, {
         method: input ? 'POST' : 'GET',
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
         body: input ? JSON.stringify(input) : undefined,
         redirect: 'error',
-        signal: AbortSignal.timeout(65000)
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout
     });
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response.json();
+}
+
+// Live requests share the account's free credits, but never replace the
+// scheduled snapshot or change its next eligible time.
+let liveReserved = 0;
+
+async function searchLive(query, settings, strict, filters, signal) {
+    if (!settings.apifyKey) throw new Error('Save an Apify key in Yahoo Auctions options first.');
+    const api = (path, input) => request(settings.apifyKey, path, input, signal);
+    const [{ data: account }, { data: usage }] = await Promise.all([api('users/me'), api('users/me/limits')]);
+    const available = Math.floor((usage.limits.maxMonthlyUsageUsd - usage.current.monthlyUsageUsd) * 1000);
+    const cap = Math.min(425, available - liveReserved - 100);
+    if (account.plan.id !== 'FREE' || !Number.isFinite(cap) || cap < 11) {
+        throw new Error('Apify free credits unavailable.');
+    }
+    liveReserved += cap;
+    try {
+        // Adult auctions can be buried even with includeAdult. Ask for their
+        // category separately in the same Actor run, then merge by auction ID.
+        const search = new URL('https://auctions.yahoo.co.jp/search/search');
+        search.searchParams.set('p', query);
+        const ordinary = search.href;
+        search.searchParams.set('auccat', '26146');
+        const { data: run } = await api('acts/' + ACTOR + '/runs?timeout=50&waitForFinish=55&maxTotalChargeUsd=' + cap / 1000, {
+            searchQueries: [ordinary, search.href], includeAdult: true, auctionStatus: 'open',
+            maxResults: Math.floor((cap - 5) / 6), sort: 'newest', includeDetails: false, splitLargeSearches: false
+        });
+        if (run.status !== 'SUCCEEDED') throw new Error('Apify Yahoo search did not complete.');
+        const rows = await api('datasets/' + run.defaultDatasetId + '/items?clean=true&limit=140');
+        const parsed = parseQuery(query);
+        const excluded = filters.map(term => term.toLowerCase());
+        const results = new Map();
+        for (const row of rows) {
+            if (row.rowType !== 'auction' || typeof row.title !== 'string' ||
+                String(row.isSold).toLowerCase() === 'true' || !(Date.parse(row.endTime) > Date.now()) ||
+                !matchesQuery(row.title, parsed, strict) ||
+                excluded.some(term => row.title.toLowerCase().includes(term))) continue;
+            for (const item of mapAuction(row, settings.allowYahooInternationalShipping)) {
+                results.set(item.link, item);
+            }
+        }
+        return [...results.values()];
+    } finally {
+        liveReserved -= cap;
+    }
 }
 
 async function startRun(api, items, state, start) {
@@ -168,4 +217,4 @@ function finish() {
     write(state);
 }
 
-module.exports = { search, finish, status, forWatch, read, collect, interval, mergeMatches };
+module.exports = { search, searchLive, finish, status, forWatch, read, collect, interval, mergeMatches };

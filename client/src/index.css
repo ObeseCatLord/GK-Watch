@@ -913,6 +913,7 @@ input.settings-input { max-width: 100%; }
   .watchlist-top-row { align-items: flex-start; }
   .add-watch-form { flex-wrap: wrap; }
   .add-watch-form .search-input { flex-basis: 100%; }
+  .yahoo-live-toggle { order: 1; flex-basis: 100%; min-height: 2rem; }
 }
 
 @media (max-width: 700px) {

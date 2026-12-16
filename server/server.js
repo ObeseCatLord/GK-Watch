@@ -269,6 +269,7 @@ app.get('/api/search', requireAuth, async (req, res) => {
 
         const strict = req.query.strict !== 'false'; // Default true
         const siteOptions = {};
+        if (req.query.adultYahoo === 'true') siteOptions.yahoo = { adult: true };
         if (req.query.mandarakeMode === 'garageKit') {
             siteOptions.mandarake = { mode: 'garageKit' };
         } else if (req.query.mandarakeMode === 'full') {

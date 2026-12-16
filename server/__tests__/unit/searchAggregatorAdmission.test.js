@@ -4,6 +4,8 @@ const mockBrowserPoolRun = jest.fn(task => Promise.resolve().then(task));
 
 const mockMercariSearch = jest.fn();
 const mockYahooSearch = jest.fn();
+const mockLiveApify = jest.fn();
+jest.mock('../../scrapers/apifyYahoo', () => ({ searchLive: mockLiveApify }));
 const mockPaypaySearch = jest.fn();
 const mockFrilSearch = jest.fn();
 const mockSurugayaSearch = jest.fn();
@@ -80,6 +82,19 @@ describe('search aggregator admission and cancellation', () => {
         }, true, [], null, {}, null, { kind: 'live' });
 
         expect(mockYahooSearch).toHaveBeenCalledWith('kit', true, false, 'yahoo', [], null, { mode: 'live' });
+    });
+
+    test('adult opt-in replaces just live Yahoo and never changes scheduled routing', async () => {
+        mockLiveApify.mockResolvedValue([]);
+        const sites = { ...enabledBrowserAndHttpSites, taobao: false, goofish: false };
+        const options = { yahoo: { adult: true } };
+        await searchAggregator.searchAll('kit', sites, true, [], null, options, null, { kind: 'live' });
+        expect(mockLiveApify).toHaveBeenCalledTimes(1);
+        expect(mockYahooSearch).not.toHaveBeenCalled();
+        expect(mockMercariSearch).toHaveBeenCalledTimes(1);
+        await searchAggregator.searchAll('kit', sites, true, [], null, options, null, { kind: 'watch' });
+        expect(mockLiveApify).toHaveBeenCalledTimes(1);
+        expect(mockYahooSearch).toHaveBeenCalledTimes(1);
     });
 
     test('does not emit a terminal scraper result after the search is aborted', async () => {

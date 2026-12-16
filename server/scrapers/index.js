@@ -214,15 +214,14 @@ async function runSearch(query, enabledOverride = null, strictOverride = null, f
 
     if (enabled.yahoo !== false) {
         const yahooMode = executionContext.kind === 'live' ? 'live' : 'watch';
-        scraperTasks.push({ name: 'Yahoo', promise: scheduleScraper('Yahoo', () => yahoo.search(
-            query,
-            strict.yahoo ?? true,
-            settings.allowYahooInternationalShipping ?? false,
-            'yahoo',
-            filters,
-            signal,
-            { mode: yahooMode, previousYahoo: executionContext.previousYahoo }
-        )) });
+        const searchYahoo = () => {
+            if (yahooMode === 'live' && siteOptions.yahoo?.adult === true) {
+                return require('./apifyYahoo').searchLive(query, settings, strict.yahoo ?? true, filters, signal);
+            }
+            return yahoo.search(query, strict.yahoo ?? true, settings.allowYahooInternationalShipping ?? false,
+                'yahoo', filters, signal, { mode: yahooMode, previousYahoo: executionContext.previousYahoo });
+        };
+        scraperTasks.push({ name: 'Yahoo', promise: scheduleScraper('Yahoo', searchYahoo) });
     }
 
     if (enabled.paypay !== false) {

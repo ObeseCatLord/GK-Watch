@@ -60,6 +60,8 @@ function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [taobaoEnabled, setTaobaoEnabled] = useState(false);
   const [goofishEnabled, setGoofishEnabled] = useState(false);
+  const [hasApifyKey, setHasApifyKey] = useState(false);
+  const [adultYahoo, setAdultYahoo] = useState(false);
   const [strictMode, setStrictMode] = useState(true);
   const inFlightSearchesRef = useRef(new Map());
   const liveSearchSeenLinksRef = useRef(new Set());
@@ -67,6 +69,8 @@ function App() {
   const clearAuthSession = useCallback(() => {
     setIsAuthenticated(false);
     setLoginRequired(true);
+    setHasApifyKey(false);
+    setAdultYahoo(false);
   }, []);
 
   // Check if login is required on mount
@@ -165,6 +169,25 @@ function App() {
     }
     return res;
   }, [clearAuthSession]);
+
+  useEffect(() => {
+    if (view !== 'search' || !isAuthenticated) return;
+    const controller = new AbortController();
+    fetch('/api/settings', { credentials: 'same-origin', signal: controller.signal })
+      .then(response => {
+        if (response.status === 401) clearAuthSession();
+        return response.ok ? response.json() : null;
+      })
+      .then(data => {
+        if (!controller.signal.aborted) setHasApifyKey(data?.hasApifyKey === true);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHasApifyKey(false);
+      });
+    return () => controller.abort();
+  }, [view, isAuthenticated, clearAuthSession]);
+
+  const yahooParam = hasApifyKey && adultYahoo ? '&adultYahoo=true' : '';
 
   // Save search history to localStorage
   const saveToHistory = (term, type = 'normal') => {
@@ -477,7 +500,7 @@ function App() {
     try {
       // Check if query contains | operator for multi-search
       const hasOrOperator = searchTerm.includes('|');
-      const sitesParam = `&sites=${STANDARD_SITES.join(',')}&strict=${strictMode}`;
+      const sitesParam = `&sites=${STANDARD_SITES.join(',')}&strict=${strictMode}${yahooParam}`;
 
       if (hasOrOperator) {
         // Split by | and run parallel searches
@@ -527,7 +550,7 @@ function App() {
     // Force strict for GK searches. Mandarake can use its own garage-kit category,
     // so it searches the base query once instead of the suffix variants.
     const suffixSites = STANDARD_SITES.filter(site => site !== 'mandarake');
-    const sitesParam = `&sites=${suffixSites.join(',')}&strict=${strictMode}`;
+    const sitesParam = `&sites=${suffixSites.join(',')}&strict=${strictMode}${yahooParam}`;
 
     try {
       // Run searches in parallel
@@ -681,7 +704,13 @@ function App() {
                 type="button"
                 aria-current={view === id ? 'page' : undefined}
                 className={view === id ? 'active' : ''}
-                onClick={() => setView(id)}
+                onClick={() => {
+                  if (id !== 'search') {
+                    setAdultYahoo(false);
+                    setHasApifyKey(false);
+                  }
+                  setView(id);
+                }}
               >
                 <Icon name={icon} />
                 {label}
@@ -714,6 +743,16 @@ function App() {
                   />
                   Strict
                 </label>
+                {hasApifyKey && (
+                  <label className="watch-strict-toggle yahoo-live-toggle" title="Uses Apify credits for ordinary and adult Yahoo auctions">
+                    <input
+                      type="checkbox"
+                      checked={adultYahoo}
+                      onChange={event => setAdultYahoo(event.target.checked)}
+                    />
+                    Enable adult Yahoo searches
+                  </label>
+                )}
                 <button type="submit" className="add-btn">
                   <Icon name="search" /> Search
                 </button>

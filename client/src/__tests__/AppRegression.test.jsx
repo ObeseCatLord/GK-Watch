@@ -79,6 +79,40 @@ describe('App Regression Test', () => {
         getItemSpy.mockRestore();
     });
 
+    it('offers adult Yahoo only with a saved key and opts in per live search', async () => {
+        vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+        let configured = false;
+        const requests = [];
+        globalThis.fetch.mockImplementation(async url => {
+            if (url === '/api/settings') return { ok: true, json: async () => ({ hasApifyKey: configured }) };
+            if (url.startsWith('/api/search?')) {
+                requests.push(new URL(url, 'http://localhost').searchParams);
+                return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+            }
+            return { ok: true, json: async () => ({}) };
+        });
+        render(<App />);
+        fireEvent.click(await screen.findByText('Live Search'));
+        expect(screen.queryByLabelText('Enable adult Yahoo searches')).toBeNull();
+        fireEvent.click(screen.getByText('Options'));
+        configured = true;
+        fireEvent.click(screen.getByText('Live Search'));
+        const toggle = await screen.findByLabelText('Enable adult Yahoo searches');
+        expect(toggle).not.toBeChecked();
+        const input = screen.getByLabelText('Search term');
+        fireEvent.change(input, { target: { value: 'test kit' } });
+        fireEvent.submit(input.closest('form'));
+        await waitFor(() => expect(requests).toHaveLength(1));
+        expect(requests[0].has('adultYahoo')).toBe(false);
+        fireEvent.click(toggle);
+        fireEvent.click(screen.getByRole('button', { name: 'Search GK' }));
+        await waitFor(() => expect(requests).toHaveLength(5));
+        for (const params of requests.slice(1)) {
+            expect(params.has('adultYahoo')).toBe(params.get('sites').includes('yahoo'));
+        }
+        vi.unstubAllGlobals();
+    });
+
     it('aborts the previous live stream when a new search starts', async () => {
         const searchSignals = [];
         vi.stubGlobal('localStorage', {

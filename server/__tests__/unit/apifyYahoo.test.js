@@ -17,13 +17,13 @@ beforeEach(() => clearTestDb());
 afterEach(() => jest.restoreAllMocks());
 afterAll(() => closeTestDb());
 
-function mockPlan(used = 0) {
+function mockPlan(used = 0, rows = [auction]) {
     const reply = data => ({ ok: true, json: async () => data });
     return jest.spyOn(global, 'fetch')
         .mockResolvedValueOnce(reply({ data: { plan: { id: 'FREE' } } }))
         .mockResolvedValueOnce(reply({ data: { limits: { maxMonthlyUsageUsd: 5 }, current: { monthlyUsageUsd: used } } }))
         .mockResolvedValueOnce(reply({ data: { status: 'SUCCEEDED', defaultDatasetId: 'dataset' } }))
-        .mockResolvedValueOnce(reply([auction]));
+        .mockResolvedValueOnce(reply(rows));
 }
 
 test('runs a capped batch once and persists the cost-based 31-day interval', async () => {
@@ -108,4 +108,22 @@ test('a restarted scheduler fetches the existing run instead of charging again',
     expect(rows.get('kit')).toHaveLength(1);
     expect(api.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true);
     expect(apify.read().charges).toEqual([{ time: start, cost: 8 }]);
+});
+
+test('live Yahoo combines both scopes, deduplicates IDs, applies filters and preserves scheduled data', async () => {
+    const before = apify.read();
+    const ordinary = { ...auction, categoryPath: [0, 25464], auctionId: 'b1234567890' };
+    const api = mockPlan(0, [auction, auction, ordinary, { ...auction, title: 'excluded kit', auctionId: 'c1234567890' }]);
+    const items = await apify.searchLive('kit', settings, true, ['excluded'], null);
+    expect(items.map(item => item.link.split('/').pop())).toEqual([auction.auctionId, ordinary.auctionId]);
+    const body = JSON.parse(api.mock.calls[2][1].body);
+    expect(body.includeAdult).toBe(true);
+    expect(body.searchQueries.map(url => new URL(url).searchParams.get('auccat'))).toEqual([null, '26146']);
+    expect(apify.read()).toEqual(before);
+});
+
+test('live Yahoo requires the saved token before any network request', async () => {
+    const api = jest.spyOn(global, 'fetch');
+    await expect(apify.searchLive('kit', {}, true, [], null)).rejects.toThrow(/Apify key/);
+    expect(api).not.toHaveBeenCalled();
 });
