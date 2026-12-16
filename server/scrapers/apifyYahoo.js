@@ -17,8 +17,23 @@ function write(state) {
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(STATE, JSON.stringify(state));
 }
 
-function status() {
-    const { nextAt, message } = read();
+const quotaMessage = 'Apify lifetime free run limit reached. Using regular Yahoo and saved matches.';
+const keyId = key => require('node:crypto').createHash('sha256').update(key).digest('hex');
+
+function quotaReached(run) {
+    return /free plan limit reached|lifetime allowance/i.test(run.statusMessage || '');
+}
+
+function block(state, key) {
+    state.blockedKey = keyId(key);
+    state.message = quotaMessage;
+    state.nextAt = null;
+    write(state);
+}
+
+function status(key) {
+    const { nextAt, message, blockedKey } = read();
+    if (blockedKey) return key && blockedKey === keyId(key) ? { nextAt: null, message: quotaMessage } : {};
     return { nextAt, message };
 }
 
@@ -89,6 +104,7 @@ let liveReserved = 0;
 
 async function searchLive(query, settings, strict, filters, signal) {
     if (!settings.apifyKey) throw new Error('Save an Apify key in Yahoo Auctions options first.');
+    if (read().blockedKey === keyId(settings.apifyKey)) throw new Error(quotaMessage);
     const api = (path, input) => request(settings.apifyKey, path, input, signal);
     const [{ data: account }, { data: usage }] = await Promise.all([api('users/me'), api('users/me/limits')]);
     const available = Math.floor((usage.limits.maxMonthlyUsageUsd - usage.current.monthlyUsageUsd) * 1000);
@@ -108,6 +124,10 @@ async function searchLive(query, settings, strict, filters, signal) {
             searchQueries: [ordinary, search.href], includeAdult: true, auctionStatus: 'open',
             maxResults: Math.floor((cap - 5) / 6), sort: 'newest', includeDetails: false, splitLargeSearches: false
         });
+        if (quotaReached(run)) {
+            block(read(), settings.apifyKey);
+            throw new Error(quotaMessage);
+        }
         if (run.status !== 'SUCCEEDED') throw new Error('Apify Yahoo search did not complete.');
         const rows = await api('datasets/' + run.defaultDatasetId + '/items?clean=true&limit=140');
         const parsed = parseQuery(query);
@@ -125,6 +145,30 @@ async function searchLive(query, settings, strict, filters, signal) {
         return [...results.values()];
     } finally {
         liveReserved -= cap;
+    }
+}
+
+async function liveWithFallback(query, settings, strict, filters, signal, ordinary, warn) {
+    try {
+        return await searchLive(query, settings, strict, filters, signal);
+    } catch (error) {
+        signal?.throwIfAborted();
+        const state = read();
+        warn(error.message === quotaMessage ? quotaMessage : 'Apify unavailable. Using regular Yahoo and saved matches.');
+        const parsed = parseQuery(query);
+        const cached = Object.values(state.matches).flat().filter(item =>
+            Date.parse(item.endTime) > Date.now() && matchesQuery(item.title, parsed, true) &&
+            !filters.some(term => item.title.toLowerCase().includes(term.toLowerCase())));
+        let fresh;
+        try {
+            fresh = await ordinary();
+        } catch (failure) {
+            signal?.throwIfAborted();
+            if (!cached.length) throw failure;
+        }
+        if (!cached.length) return fresh;
+        if (!Array.isArray(fresh)) warn('Regular Yahoo unavailable. Showing saved matches only.');
+        return [...new Map([...cached, ...(Array.isArray(fresh) ? fresh : [])].map(item => [item.link, item])).values()];
     }
 }
 
@@ -166,6 +210,11 @@ async function search(items, settings) {
     const state = read();
     const now = Date.now();
     if (state.pending) return new Map(Object.entries(state.pending));
+    if (!state.inFlight && state.blockedKey === keyId(key)) return null;
+    if (state.blockedKey && state.blockedKey !== keyId(key)) {
+        delete state.blockedKey;
+        state.nextAt = null;
+    }
     if (!state.inFlight && state.nextAt > now) return null;
     const api = (path, input) => request(key, path, input);
     try {
@@ -176,6 +225,13 @@ async function search(items, settings) {
         const { terms, cap, start } = state.inFlight;
         while (['READY', 'RUNNING'].includes(run.status) && Date.now() - start < 960000) {
             run = (await api('actor-runs/' + run.id + '?waitForFinish=45')).data;
+        }
+        if (quotaReached(run) || read().blockedKey === keyId(key)) {
+            state.charges.at(-1).cost = Math.max(5, Math.round((run.usageTotalUsd || 0) * 1000));
+            delete state.inFlight;
+            block(state, key);
+            console.warn('[Apify] ' + quotaMessage);
+            return null;
         }
         if (run.status !== 'SUCCEEDED') {
             if (!['READY', 'RUNNING'].includes(run.status)) delete state.inFlight;
@@ -200,6 +256,10 @@ async function search(items, settings) {
             partial, elapsedMs: Date.now() - start, nextAt: new Date(state.nextAt) }));
         return found;
     } catch (error) {
+        if (read().blockedKey === keyId(key)) {
+            block(state, key);
+            return null;
+        }
         state.message = 'Apify check failed. Previous results retained.';
         if (!(state.nextAt > now)) state.nextAt = now + 3600000;
         write(state);
@@ -217,4 +277,4 @@ function finish() {
     write(state);
 }
 
-module.exports = { search, searchLive, finish, status, forWatch, read, collect, interval, mergeMatches };
+module.exports = { search, searchLive, liveWithFallback, finish, status, forWatch, read, collect, interval, mergeMatches };

@@ -86,8 +86,18 @@ describe('App Regression Test', () => {
         globalThis.fetch.mockImplementation(async url => {
             if (url === '/api/settings') return { ok: true, json: async () => ({ hasApifyKey: configured }) };
             if (url.startsWith('/api/search?')) {
-                requests.push(new URL(url, 'http://localhost').searchParams);
-                return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+                const params = new URL(url, 'http://localhost').searchParams;
+                requests.push(params);
+                const events = params.has('adultYahoo') ? [
+                    { type: 'warning', source: 'Yahoo', error: 'Apify lifetime free run limit reached.' },
+                    { type: 'result', source: 'Yahoo', partial: false, items: [
+                        { title: 'Recovered Yahoo kit', source: 'Yahoo', link: 'https://page.auctions.yahoo.co.jp/jp/auction/j1196789291' }
+                    ] }
+                ] : [];
+                const read = async () => events.length
+                    ? { value: new TextEncoder().encode(`data: ${JSON.stringify(events.shift())}\n\n`), done: false }
+                    : { done: true };
+                return { ok: true, body: { getReader: () => ({ read }) } };
             }
             return { ok: true, json: async () => ({}) };
         });
@@ -107,6 +117,8 @@ describe('App Regression Test', () => {
         fireEvent.click(toggle);
         fireEvent.click(screen.getByRole('button', { name: 'Search GK' }));
         await waitFor(() => expect(requests).toHaveLength(5));
+        expect(await screen.findByText('ResultCard')).toBeInTheDocument();
+        expect(screen.getByText(/Apify lifetime/).textContent.match(/Apify lifetime/g)).toHaveLength(1);
         for (const params of requests.slice(1)) {
             expect(params.has('adultYahoo')).toBe(params.get('sites').includes('yahoo'));
         }

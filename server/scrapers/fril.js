@@ -85,28 +85,23 @@ async function search(query, strictEnabled = true, filters = [], signal = null, 
         }
     };
 
-    const primary = await jsubculture.search(query, 'rakuma', signal);
-    addMatches(primary.items);
-    if (primary.complete) {
-        console.log(`[Fril] J-Subculture found ${results.size} matching listings.`);
-        return [...results.values()];
-    }
+    const native = await searchDirect(query, signal);
+    signal?.throwIfAborted();
+    addMatches(native.items);
+    if (native.complete && results.size) return [...results.values()];
 
+    // Native Rakuma can serve unrelated suggestions or stop during pagination.
+    // Finish each provider before starting another and preserve partial matches.
     onFallback?.();
-    try {
-        const fallback = await doorzo.searchWithStatus(query, 'rakuma', signal);
-        signal?.throwIfAborted();
-        const primaryCount = results.size;
-        addMatches(fallback.items || []);
-        if (fallback.complete && results.size > primaryCount) return [...results.values()];
-    } catch (error) {
-        signal?.throwIfAborted();
-        console.warn(`[Fril] Doorzo fallback failed: ${error.message}`);
-    }
+    const doorzoResult = await doorzo.searchWithStatus(query, 'rakuma', signal);
+    signal?.throwIfAborted();
+    addMatches(doorzoResult.items || []);
+    if (doorzoResult.complete && (results.size || native.complete)) return [...results.values()];
 
-    const direct = await searchDirect(query, signal);
-    addMatches(direct.items);
-    return results.size || direct.complete ? [...results.values()] : null;
+    const backup = await jsubculture.search(query, 'rakuma', signal);
+    signal?.throwIfAborted();
+    addMatches(backup.items);
+    return results.size || native.complete || backup.complete || doorzoResult.complete ? [...results.values()] : null;
 }
 
 module.exports = { search };

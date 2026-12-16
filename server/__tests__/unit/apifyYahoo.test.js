@@ -127,3 +127,46 @@ test('live Yahoo requires the saved token before any network request', async () 
     await expect(apify.searchLive('kit', {}, true, [], null)).rejects.toThrow(/Apify key/);
     expect(api).not.toHaveBeenCalled();
 });
+
+test('a successful response with a lifetime quota refusal pauses both modes and keeps active matches', async () => {
+    const api = mockPlan();
+    await apify.search(watches, settings);
+    apify.finish();
+    const state = apify.read();
+    state.nextAt = 0;
+    state.matches.other = [
+        { title: 'test kit', link: 'expired', endTime: '2020-01-01' },
+        { title: 'blocked kit', link: 'blocked', endTime: auction.endTime },
+        { title: 'irrelevant', link: 'other', endTime: auction.endTime }
+    ];
+    db.prepare('UPDATE settings SET value=? WHERE key=?').run(JSON.stringify(state), '__apify_yahoo_v1');
+    for (const data of [{ plan: { id: 'FREE' } }, { limits: { maxMonthlyUsageUsd: 5 }, current: { monthlyUsageUsd: 0 } },
+        { status: 'SUCCEEDED', statusMessage: 'Free plan limit reached: you have used 10 of the 10 free runs' }]) {
+        api.mockResolvedValueOnce({ok: true, json: async () => ({data})});
+    }
+    expect(await apify.search(watches, settings)).toBeNull();
+    expect(await apify.search(watches, settings)).toBeNull();
+    expect(apify.read().matches).toEqual(state.matches);
+    expect(apify.status(settings.apifyKey).nextAt).toBeNull();
+    const warn = jest.fn();
+    const items = await apify.liveWithFallback('kit', settings, true, ['blocked'], null,
+        async () => [{link:'regular'}], warn);
+    expect(items.map(i => i.link)).toEqual([state.matches.kit[0].link, 'regular']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('lifetime'));
+    expect(api).toHaveBeenCalledTimes(7);
+});
+
+test('live quota rejection stops further paid attempts, including scheduled runs', async () => {
+    const api = jest.spyOn(global, 'fetch');
+    for (const data of [{ plan: { id: 'FREE' } }, { limits: { maxMonthlyUsageUsd: 5 }, current: { monthlyUsageUsd: 0 } },
+        { status: 'SUCCEEDED', statusMessage: 'Free plan limit reached: lifetime allowance' }]) {
+        api.mockResolvedValueOnce({ok: true, json: async () => ({data})});
+    }
+    const fallback = jest.fn(async () => [{link:'regular'}]);
+    for (let i = 0; i < 2; i++) {
+        expect(await apify.liveWithFallback('kit', settings, true, [], null, fallback, jest.fn())).toEqual([{link:'regular'}]);
+    }
+    expect(await apify.search(watches, settings)).toBeNull();
+    expect(api).toHaveBeenCalledTimes(3);
+    expect(fallback).toHaveBeenCalledTimes(2);
+});

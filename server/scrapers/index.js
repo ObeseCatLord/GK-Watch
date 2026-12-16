@@ -214,13 +214,12 @@ async function runSearch(query, enabledOverride = null, strictOverride = null, f
 
     if (enabled.yahoo !== false) {
         const yahooMode = executionContext.kind === 'live' ? 'live' : 'watch';
-        const searchYahoo = () => {
-            if (yahooMode === 'live' && siteOptions.yahoo?.adult === true) {
-                return require('./apifyYahoo').searchLive(query, settings, strict.yahoo ?? true, filters, signal);
-            }
-            return yahoo.search(query, strict.yahoo ?? true, settings.allowYahooInternationalShipping ?? false,
-                'yahoo', filters, signal, { mode: yahooMode, previousYahoo: executionContext.previousYahoo });
-        };
+        const ordinary = () => yahoo.search(query, strict.yahoo ?? true, settings.allowYahooInternationalShipping ?? false,
+            'yahoo', filters, signal, { mode: yahooMode, previousYahoo: executionContext.previousYahoo });
+        const searchYahoo = yahooMode === 'live' && siteOptions.yahoo?.adult === true
+            ? () => require('./apifyYahoo').liveWithFallback(query, settings, strict.yahoo ?? true, filters, signal,
+                ordinary, error => onProgress?.({ type: 'warning', source: 'Yahoo', error }))
+            : ordinary;
         scraperTasks.push({ name: 'Yahoo', promise: scheduleScraper('Yahoo', searchYahoo) });
     }
 

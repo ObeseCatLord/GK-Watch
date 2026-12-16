@@ -5,7 +5,7 @@ const mockBrowserPoolRun = jest.fn(task => Promise.resolve().then(task));
 const mockMercariSearch = jest.fn();
 const mockYahooSearch = jest.fn();
 const mockLiveApify = jest.fn();
-jest.mock('../../scrapers/apifyYahoo', () => ({ searchLive: mockLiveApify }));
+jest.mock('../../scrapers/apifyYahoo', () => ({ liveWithFallback: mockLiveApify }));
 const mockPaypaySearch = jest.fn();
 const mockFrilSearch = jest.fn();
 const mockSurugayaSearch = jest.fn();

@@ -6,15 +6,17 @@
 | --- | --- |
 | PayPay Flea Market | J-Subculture → Doorzo |
 | Mercari | J-Subculture → Doorzo → native API → Neokyo → DEJapan → native Chromium |
-| Rakuma / Fril | J-Subculture → Doorzo → native Fril (in-stock results, up to five pages). A completed J-Subculture search can return zero matches. |
-| Yahoo Auctions | Native Yahoo first for live searches and authenticated watches. Doorzo first for unauthenticated watches. Neokyo and Jauce are later fallbacks. |
+| Rakuma / Fril | Native Rakuma in-stock search (up to five pages) → Doorzo → J-Subculture. Each provider finishes before the next starts. |
+| Yahoo Auctions | Native Yahoo first for live searches and authenticated watches. Doorzo first for unauthenticated watches. If the optional Apify search fails, live searches use regular Yahoo plus unexpired saved matches. |
 | Suruga-ya | Doorzo → Neokyo → DEJapan. Native Suruga-ya item pages can supply missing prices. |
 | Mandarake | Native Mandarake with configured cookies, plus catalog metadata for garage-kit mode. |
 | Taobao and Goofish | Native browser searches with configured cookies. |
 
-A completed J-Subculture search with matching results ends the search. Failed and incomplete searches can reach Doorzo. On Mercari and PayPay, empty searches also try Doorzo. Rakuma skips further requests after a completed search because extra providers repeatedly returned no additional matches during the monitored batch. DEJapan was removed from the Rakuma chain after repeated HTTP 403 responses. If pagination fails after yielding results, the results already found can be merged with the fallback by canonical marketplace URL.
+Mercari and PayPay try Doorzo after empty or incomplete J-Subculture searches. Rakuma tries Doorzo after a native failure, incomplete pagination, or no matching titles. J-Subculture is the final backup when Doorzo is incomplete or returns no matches after a native failure. Partial results are deduplicated by marketplace URL.
 
-Rakuma retries a stalled J-Subculture page once. An empty final page can end the search if the reported total has fallen to the number of listings already collected. If Doorzo also stops mid-search, GKWatch keeps its results and still checks native Rakuma.
+On December 16, 2026, native Rakuma and Japan Proxy Shopping gave the same first-page strict match counts on five Foundry checks. Native took 0.58–1.24 seconds per page and Japan Proxy Shopping took 2.58–6.18 seconds. Native returned ten visible Asuka kits where Doorzo returned three. Native still sometimes returns HTTP 404, and J-Subculture repeatedly returned HTTP 403.
+
+The Yahoo Apify actor reported a lifetime allowance of ten free runs for this account. It can report success with no rows and charge a start fee when that allowance is exhausted. GKWatch pauses further calls for the affected key when it detects the refusal.
 
 ## Free search candidates
 

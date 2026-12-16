@@ -402,6 +402,11 @@ function App() {
                     current: `${data.source} (Found ${data.items.length} items...)`
                   }));
                 }
+              } else if (data.type === 'warning') {
+                if (!options.signal?.aborted) {
+                  setSiteErrors(previous => previous.some(e => e.source === data.source && e.error === data.error)
+                    ? previous : [...previous, { source: data.source, error: data.error }]);
+                }
               } else if (data.type === 'error') {
                 if (!options.signal?.aborted) {
                   setSiteErrors(previous => [...previous, { source: data.source, error: data.error }]);

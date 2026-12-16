@@ -791,7 +791,7 @@ app.get('/api/settings', requireAuth, (req, res) => {
 
     res.json({
         ...Settings.toPublic(settings),
-        apifySchedule: settings.apifyKey ? require('./scrapers/apifyYahoo').status() : null
+        apifySchedule: settings.apifyKey ? require('./scrapers/apifyYahoo').status(settings.apifyKey) : null
     });
 });
 
