@@ -271,16 +271,19 @@ function readNativeListing($) {
 function mapNativeListing(items, allowInternationalShipping, targetSource) {
     return items.flatMap(item => {
         if (!item || !/^[a-z0-9]+$/i.test(item.auctionId || '') ||
-            typeof item.title !== 'string' || !item.title.trim() || item.isShoppingItem) return [];
+            typeof item.title !== 'string' || !item.title.trim()) return [];
         if (!allowInternationalShipping && String(item.prefectureCode) === '48') return [];
 
         const isPayPay = item.isFleamarketItem === true;
+        const endTime = Date.parse(item.endTime);
+        // Yahoo also sets the shopping flag on timed auctions from some sellers.
+        if (item.isShoppingItem && (isPayPay || !/^[a-z]?\d{9,13}$/i.test(item.auctionId) ||
+            !(endTime > Date.parse(item.startTime)))) return [];
         if ((targetSource === 'yahoo' && isPayPay) || (targetSource === 'paypay' && !isPayPay)) return [];
 
         const fixedPrice = item.isFixedPrice || isPayPay;
         const bidPrice = fixedPrice ? 'N/A' : formatYahooPrice(String(item.price ?? ''));
         const binPrice = formatYahooPrice(String(item.buyNowPrice ?? (fixedPrice ? item.price : '') ?? ''));
-        const endTime = Date.parse(item.endTime);
         return [{
             title: item.title.trim(),
             link: isPayPay ? `https://paypayfleamarket.yahoo.co.jp/item/${item.auctionId}`

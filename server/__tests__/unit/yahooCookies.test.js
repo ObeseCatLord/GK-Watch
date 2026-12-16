@@ -183,6 +183,26 @@ describe('Yahoo live/watch provider routing', () => {
         expect(doorzoPost).not.toHaveBeenCalled();
     });
 
+    test('keeps timed Yahoo auctions flagged as shopping items and excludes unrelated cards', async () => {
+        const timedCard = {
+            title: 'test item', price: 500, isShoppingItem: true,
+            startTime: '2026-12-15T21:27:11+09:00', endTime: '2026-12-17T21:27:11+09:00'
+        };
+        const nativeGet = jest.fn().mockResolvedValue(nativePage([
+            { ...timedCard, auctionId: 'm1244537831' },
+            { ...timedCard, auctionId: 'l1247321062', isFixedPrice: true, buyNowPrice: 750 },
+            { ...timedCard, auctionId: 'n1244537832', startTime: undefined },
+            { ...timedCard, auctionId: 's1244537833', isFleamarketItem: true },
+            { ...timedCard, auctionId: 'storeproduct12' }
+        ]));
+        const { yahoo } = loadYahoo({ nativeGet, doorzoPost: jest.fn() });
+
+        await expect(yahoo.search('test', true, false, 'yahoo', [], null, { mode: 'live' })).resolves.toEqual([
+            expect.objectContaining({ link: 'https://page.auctions.yahoo.co.jp/jp/auction/m1244537831', bidPrice: '¥500' }),
+            expect.objectContaining({ link: 'https://page.auctions.yahoo.co.jp/jp/auction/l1247321062', binPrice: '¥750' })
+        ]);
+    });
+
     test('continues native pagination when the first page only contains excluded marketplace listings', async () => {
         const firstPage = Array.from({ length: 50 }, (_, i) => ({
             auctionId: `z${i}`, title: 'test item', isFleamarketItem: true
