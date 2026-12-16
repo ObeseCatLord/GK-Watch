@@ -42,6 +42,40 @@ November 2026 spot checks used Japanese garage-kit queries and compared canonica
 
 For future comparisons, use the same query and stock filters on both providers, paginate, compare IDs with tracking parameters removed, and check missing items on the original marketplace. Distinguish sold items, catalog variants, login pages, and rate limits from genuine misses. The spot checks did not establish sustained throughput at Foundry's scheduled volume.
 
+## Rakuma provider comparison · December 16, 2026
+
+**Keep native Rakuma first.** Japan Proxy Shopping had the best coverage among the proxies tested. New Tama was faster in these measurements but missed two known listings. Neither is enabled in GKWatch. The deployed route runs one provider at a time, using Doorzo and then J-Subculture for recovery.
+
+The reference set is ten distinct in-stock Rakuma IDs matching `アスカ ガレージキット` on native page one. Scores show how many of those IDs appeared in the response, not the fraction of all marketplace listings found. The additional control was [this Idolmaster kit](https://item.fril.jp/eba715766316a207d4611a9b2cf0ffa0). We also checked `博麗霊夢 ガレージキット`, `藤原妹紅 ガレージキット` and an invented keyword on the leading candidates. Timings are individual Foundry observations, including warm responses. They are not service guarantees.
+
+| Source | Asuka overlap | Foundry observations | Local and pagination checks |
+| --- | ---: | --- | --- |
+| [Native Rakuma](https://fril.jp/s) | 10/10 | 1.18 s in the ID comparison. Use `transaction=selling`, relevance order and title checks. Found the Idolmaster control. Intermittent 404s and unrelated suggestions occur. | Local 10/10. Distinct second page. Full Foundry Asuka search 2.21 s. |
+| [Japan Proxy Shopping](https://japanproxyshopping.com/en/products/rakuma) | 10/10 | 6.62 s in the ID comparison. First pages took 2.58–6.18 s across five paired searches. Use `keyword`, `translateKeyword=false` and `page`. Found the Idolmaster control. | Local 10/10 in 6.74 s. Distinct second pages on Idolmaster and Mokou. One Asuka page two was empty before a repeat returned 40 cards. |
+| [New Tama](https://go.new-tama.com/rakuma) | 8/10 | Public storefront uses `/api/fashion-search` with `site=rakuma`, `status=available`, `per=42`, `q` and `cursor`. 0.82–1.81 s across five initial queries. Found the Idolmaster control. | Local 8/10. The returned `next` value gave 40 rows with one repeat, zero additional Asuka matches and a much broader total. Check Japanese titles even for zero-hit queries. |
+| [Rakufun](https://www.rakufun.com/new_good_cate/RAKUMA) | 8/10 | 1.56–6.79 s. Use `keyword` on the linked route. Found the Idolmaster control. | Local 8/10. Adding `page=2` repeated page one in earlier checks. Avoid the generic storefront route. |
+| [BEX Market](https://bex.market/zh_tc/search) | 4/10 | 1.17 s. Use `providers[0]=rakuma_provider`. Check stock before relying on its results. | Local 4/10. Two distinct pages of 30 IDs. |
+| [Doorzo](https://www.doorzo.com/) | 3 visible matches | 3.52 s for the full Asuka search after GKWatch filters. 76 candidates across five pages. This is a filtered count, not a raw ID comparison. | The existing in-stock integration follows page tokens. A completed response can miss relevant listings. |
+| [ESENMART](https://www.esenmart.com/RakutenRakuma) | 0/10 strict | The storefront's `Exterior/rakuten2_search` returned six Asuka candidates, all unrelated. Missed the Idolmaster control. Narrow queries took 0.75–1.38 s. | Local also missed both. Broad `ガレージキット` returned two disjoint 40-item pages on both hosts. Use `search_str`, `results=40`, and `start=1` then `2`. |
+| [J-Subculture](https://www.j-subculture.com/en/searches/rakuma-lists) | Blocked | Foundry repeatedly returned 403. | Local 10/10 in 0.78 s. The Idolmaster control was also present. |
+| [Neokyo](https://neokyo.com/en/rakuma-introduction), [Buyee](https://buyee.jp/rakuma/search), [ZenMarket](https://zenmarket.jp/en/rakuma.aspx), [FROM JAPAN](https://www.fromjapan.co.jp/), [Sendico](https://sendico.com/shop/rakuma/catalog) | Blocked | Search URLs returned 403. | Same responses locally. |
+| [DEJapan](https://www.dejapan.com/en/shopping/rakuma/list/search), [Japamart](https://www.japamart.com/rakuma/rakuma_search.php) | Blocked | DEJapan returned 405 verification. Japamart's search returned 403 in Chromium despite a working homepage. | DEJapan also returned 405 locally. |
+| [Ribenhaitao](https://www.ribenhaitao.com/rakuma), [Meiluwang](https://www.meiluwang.com/rakuma), [Yangtaowang](https://www.yangtaowang.com/rakuma) | 0/10 in HTML | All three loaded Rakuma search pages. No reference IDs in the HTML or verifiable listing cards after browser submission. | A successful page load alone cannot establish empty inventory. |
+| [OneMall](https://www.onemall.jp/site/rakuma), [GS Express](https://www.j-gsexpress.com/gsbuy/index.php/Rakuma/category), [BuyHub](https://buyhub.app/en/marketplaces/rakuma) | Unverified | OneMall's browser submission did not establish a matching ID. GS Express redirected to login. BuyHub served its search box once and returned 403 on repeat. | No dependable anonymous search confirmed. |
+
+### Other Rakuma leads
+
+[Rakuma's official partner list](https://faq.fril.jp/hc/ja/articles/39006498131341) identifies purchasing services. The following checks cover access and discoverability only. They do not establish search coverage.
+
+| Providers | What the public checks established |
+| --- | --- |
+| [TOKUKAI](https://tokukai.com/help/page.php?id=240), [Bibian](https://www.bibian.co.jp/), [SAZO](https://sazoshop.com/), [BIDBUY Korea](https://www.bidbuy.co.kr/) | Both hosts got 403 on the first three entry pages and 405 verification on BIDBUY. |
+| [Letao Taiwan](https://www.letao.com.tw/), [Funbid](https://www.funbid.com.hk/), [Daigobang](https://tw.daigobang.com/), [Rakutao](https://rakutao.com/) | Foundry Chromium saw blank Letao and Funbid pages, verification on Daigobang and a direct link back to Fril on Rakutao. |
+| [JPGOODBUY](https://www.jpgoodbuy.com/), [Leyifan](https://www.leyifan.com/), [JpDeliver](https://tw.jpdeliver.com/?page_id=56), [TokyoDoor](https://www.tokyodoor.com/), [ANYBUY](https://duki.jp/purchase-agency) | Public pages exposed shipping tools, URL purchasing or service information. No independent Rakuma keyword results verified. |
+| [Ritao](https://m.ritao.hk/Help/buy?site_id=9), [SAO Shopping](https://www.saoshopping.com/pages/search-japan), [Letaoyifan](https://www.letaoyifan.com/), [Remambo](https://www.remambo.jp/) | Sites loaded. No validated Rakuma keyword feed located. |
+| [JPSearch](https://jpsearch.moe/dashboard), [FleaHunter](https://furima-hunter.com/en/) | JPSearch redirected to its landing page with example Fril links. FleaHunter displayed a service description. No guest search verified. |
+| [docobuy](https://apps.apple.com/jp/app/id6449451764), [Elf Mall](https://apps.apple.com/us/app/id6480458136) | App listings located. No public browser search found. Mobile apps were not tested. |
+
 ### Rakuma timing on Foundry
 
 On November 21, 2026, the last scheduled batch before the provider switch took 6m 19s from the first of 86 watch completions to the last. A scheduled batch after the switch took 8m 10s over the same number of watches. Rakuma was the largest regression because empty searches typically ran all four providers, including the blocked DEJapan route.
