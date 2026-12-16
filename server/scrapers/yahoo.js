@@ -355,6 +355,58 @@ function sleep(ms, signal) {
 
 // --- SEARCH FUNCTIONS ---
 
+// New Tama sometimes substitutes unrelated results for an empty search.
+// Only use it for strict searches and validate each title before merging.
+async function searchNewTama(query, filters, signal) {
+    const parsed = parseQuery(query);
+    const excluded = filters.map(term => term.toLowerCase());
+    const deadline = AbortSignal.timeout(4500);
+    const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const results = new Map();
+    for (let page = 1; page <= 20; page++) {
+        const { data } = await axios.get('https://go.new-tama.com/api/auction-search', {
+            params: { q: query, page, per: 50 },
+            signal: requestSignal,
+            timeout: 3500
+        });
+        if (!Array.isArray(data?.rows) || typeof data.has_next !== 'boolean') {
+            throw new Error('Invalid New Tama result page');
+        }
+        const previousSize = results.size;
+        for (const row of data.rows) {
+            if (!/^[a-z]?\d{9,13}$/i.test(row?.auction_id) || typeof row.title !== 'string' ||
+                row.masked || !matchesQuery(row.title, parsed, true) ||
+                excluded.some(term => row.title.toLowerCase().includes(term))) continue;
+            const end = Number(row.end_epoch) * 1000;
+            if (!Number.isFinite(end) || end <= Date.now()) continue;
+            const fixed = row.fixed_price === true;
+            const bidPrice = fixed ? 'N/A' : formatYahooPrice(String(row.price ?? ''));
+            const binPrice = formatYahooPrice(String(row.buyout ?? (fixed ? row.price : '')));
+            if (bidPrice === 'N/A' && binPrice === 'N/A') continue;
+            results.set(row.auction_id, {
+                title: row.title.trim(),
+                link: `https://page.auctions.yahoo.co.jp/jp/auction/${row.auction_id}`,
+                source: 'Yahoo', image: row.image || '',
+                price: bidPrice === 'N/A' ? binPrice : bidPrice,
+                bidPrice, binPrice, endTime: new Date(end).toISOString()
+            });
+        }
+        if (!data.has_next) return [...results.values()];
+        if (results.size === previousSize) break;
+    }
+    throw new Error('Incomplete or approximate New Tama results');
+}
+
+function needsYahooCheck(query, rows, previous = []) {
+    // A watch combines several kit synonyms. Only compare the same literal
+    // words so that one variant's listings don't trigger every other variant.
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const expected = previous.filter(row => words.every(word => row.title.toLowerCase().includes(word)));
+    if (!expected.length) return false;
+    const ids = new Set(rows.map(row => row.link.split('/').pop()));
+    return expected.some(row => !ids.has(row.link.split('/').pop()));
+}
+
 async function search(query, strictEnabled = true, allowInternationalShipping = false, targetSource = 'all', filters = [], signal = null, options = {}) {
     console.log(`Searching Yahoo Auctions for ${query} (Target: ${targetSource})...`);
     throwIfAborted(signal);
@@ -372,6 +424,21 @@ async function search(query, strictEnabled = true, allowInternationalShipping = 
     let doorzoAttempted = false;
     let lastProviderError = null;
 
+    const canCheck = fallbackEnabled && strictEnabled && targetSource === 'yahoo' && !options.provider;
+    async function tryNewTama(primary = []) {
+        try {
+            const alternate = await searchNewTama(query, filters, signal);
+            const ids = new Set(primary.map(row => row.link.split('/').pop()));
+            const extra = alternate.filter(row => !ids.has(row.link.split('/').pop()));
+            console.log(`[Yahoo] New Tama [${query}] added ${extra.length} auction(s) to ${primary.length}.`);
+            return primary.concat(extra);
+        } catch (error) {
+            if (signal?.aborted) throw abortError();
+            console.warn(`[Yahoo] New Tama unavailable: ${error.message}`);
+            return primary;
+        }
+    }
+
     // Watch runs remain on Doorzo unless authenticated. Live searches use native
     // Yahoo first and fall back to Doorzo when native is unavailable.
     if (searchStrategy === 'doorzo-first') {
@@ -379,6 +446,9 @@ async function search(query, strictEnabled = true, allowInternationalShipping = 
         try {
             const doorzoResults = await searchDoorzo(query, strictEnabled, allowInternationalShipping, targetSource, filters, signal);
             if (doorzoResults !== null) {
+                if (canCheck && needsYahooCheck(query, doorzoResults, options.previousYahoo)) {
+                    return tryNewTama(doorzoResults);
+                }
                 console.log(`[Yahoo] Doorzo API successful (${doorzoResults.length} items). Skipping Native.`);
                 return doorzoResults;
             }
@@ -389,6 +459,10 @@ async function search(query, strictEnabled = true, allowInternationalShipping = 
             console.warn(`[Yahoo] Doorzo API failed (${doorzoError.message}), falling back to Native Axios...`);
         }
         if (!fallbackEnabled) throw lastProviderError;
+        if (canCheck) {
+            const alternate = await tryNewTama();
+            if (alternate.length) return alternate;
+        }
     } else {
         console.log(searchStrategy === 'authenticated-native'
             ? '[Yahoo] Valid login cookies found. Using authenticated Native search first.'
@@ -625,6 +699,10 @@ async function search(query, strictEnabled = true, allowInternationalShipping = 
         lastProviderError = axiosError;
         console.warn(`[Yahoo] Native Axios failed (${axiosError.message}).`);
 
+        if (!doorzoAttempted && canCheck) {
+            const alternate = await tryNewTama();
+            if (alternate.length) return alternate;
+        }
         if (!doorzoAttempted && fallbackEnabled) {
             doorzoAttempted = true;
             console.warn('[Yahoo] Falling back from Native Yahoo to Doorzo...');
@@ -743,14 +821,19 @@ async function searchDoorzo(query, strictEnabled = true, allowInternationalShipp
                     break;
                 }
 
+                // Mixed marketplace pages can be short even when more auctions follow.
+                // Skip the final empty request only when both pagination signals agree.
+                const { nextPage, searchNum } = res.data.data;
+                if (nextPage?.Link === '' && nextPage.Active === false &&
+                    Number(searchNum) === seenIds.size) break;
+
                 page++;
 
                 // Be nice to the API
                 if (page <= MAX_PAGES) await sleep(500, signal);
 
             } else {
-                // End of results or invalid response
-                break;
+                throw new Error('Invalid Doorzo Yahoo results page');
             }
         } while (page <= MAX_PAGES);
 

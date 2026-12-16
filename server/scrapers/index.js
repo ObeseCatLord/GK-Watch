@@ -221,7 +221,7 @@ async function runSearch(query, enabledOverride = null, strictOverride = null, f
             'yahoo',
             filters,
             signal,
-            { mode: yahooMode }
+            { mode: yahooMode, previousYahoo: executionContext.previousYahoo }
         )) });
     }
 

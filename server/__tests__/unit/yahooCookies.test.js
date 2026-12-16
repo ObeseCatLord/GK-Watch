@@ -125,7 +125,7 @@ describe('Yahoo live/watch provider routing', () => {
             readFileSync: jest.fn(() => JSON.stringify(cookies || []))
         }));
 
-        return { yahoo: require('../../scrapers/yahoo'), retry };
+        return { yahoo: require('../../scrapers/yahoo'), retry, tamaGet: require('axios').get };
     }
 
     test('keeps cookie-free watch searches on Doorzo', async () => {
@@ -136,6 +136,66 @@ describe('Yahoo live/watch provider routing', () => {
         await expect(yahoo.search('test', false, false, 'yahoo', [], null, { mode: 'watch' })).resolves.toEqual([]);
 
         expect(doorzoPost).toHaveBeenCalledTimes(1);
+        expect(nativeGet).not.toHaveBeenCalled();
+    });
+
+    test('skips the final empty Doorzo request only when the count and next link agree', async () => {
+        const page = (id, total) => ({ data: { data: {
+            list: [{ Asin: id, Name: 'test item', BidJPYPrice: 500 }],
+            nextPage: { Link: '', Active: false }, searchNum: total
+        } } });
+        const doorzoPost = jest.fn()
+            .mockResolvedValueOnce(page('a1234567890', '2'))
+            .mockResolvedValueOnce(page('b1234567890', '2'));
+        const { yahoo } = loadYahoo({ nativeGet: jest.fn(), doorzoPost });
+        const rows = await yahoo.search('test', true, false, 'yahoo');
+        expect(rows).toHaveLength(2);
+        expect(doorzoPost).toHaveBeenCalledTimes(2);
+    });
+
+    const tamaRow = {
+        auction_id: 'a1234567890', title: 'test item', price: 500,
+        end_epoch: 2100000000, fixed_price: true
+    };
+    const missing = { title: 'test item', link: 'https://page.auctions.yahoo.co.jp/jp/auction/a1234567890' };
+
+    test('checks a missing active auction and merges strict, unique, unexpired matches', async () => {
+        const doorzoPost = jest.fn().mockResolvedValueOnce({ data: { data: { list: [
+            { Asin: 'b1234567890', Name: 'test item', BidJPYPrice: 300 }
+        ] } } }).mockResolvedValue({ data: { data: { list: [] } } });
+        const { yahoo, tamaGet } = loadYahoo({ nativeGet: jest.fn(), doorzoPost });
+        tamaGet.mockResolvedValueOnce({ data: { rows: [
+            { ...tamaRow, auction_id: 'b1234567890' },
+            { ...tamaRow, title: 'irrelevant', auction_id: 'c1234567890' },
+            { ...tamaRow, end_epoch: 1, auction_id: 'd1234567890' }
+        ], has_next: true } }).mockResolvedValueOnce({ data: { rows: [tamaRow], has_next: false } });
+        const rows = await yahoo.search('test', true, false, 'yahoo', [], null, { previousYahoo: [missing] });
+        expect(rows).toEqual([
+            expect.objectContaining({ bidPrice: '¥300' }),
+            expect.objectContaining({ link: missing.link, bidPrice: 'N/A', binPrice: '¥500' })
+        ]);
+        expect(tamaGet).toHaveBeenCalledTimes(2);
+    });
+
+    test('checks suspicious empty results and preserves primary results on timeout', async () => {
+        const doorzoPost = jest.fn().mockResolvedValue({ data: { data: { list: [] } } });
+        const { yahoo, tamaGet } = loadYahoo({ nativeGet: jest.fn(), doorzoPost });
+        tamaGet.mockRejectedValueOnce(new Error('timeout'));
+        await expect(yahoo.search('test', true, false, 'yahoo', [], null, { previousYahoo: [missing] }))
+            .resolves.toEqual([]);
+        expect(tamaGet).toHaveBeenCalledTimes(1);
+        await yahoo.search('other', true, false, 'yahoo', [], null, { previousYahoo: [missing] });
+        expect(tamaGet).toHaveBeenCalledTimes(1);
+    });
+
+    test('uses strict New Tama matches when Doorzo sends malformed data', async () => {
+        const nativeGet = jest.fn();
+        const doorzoPost = jest.fn().mockResolvedValue({ data: { error: 'invalid' } });
+        const { yahoo, tamaGet } = loadYahoo({ nativeGet, doorzoPost });
+        tamaGet.mockResolvedValue({ data: { rows: [tamaRow], has_next: false } });
+        await expect(yahoo.search('test', true, false, 'yahoo')).resolves.toEqual([
+            expect.objectContaining({ link: missing.link })
+        ]);
         expect(nativeGet).not.toHaveBeenCalled();
     });
 

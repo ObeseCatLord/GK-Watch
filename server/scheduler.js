@@ -495,6 +495,9 @@ const Scheduler = {
                     };
 
                     const terms = item.terms || [item.term];
+                    const previousYahoo = stmts.getResultsByWatchId.all(item.id).filter(row =>
+                        row.source === 'Yahoo' && !row.hidden && (!row.endTime || Date.parse(row.endTime) > Date.now())
+                    );
                     const uniqueResultsMap = new Map();
                     const sourceOutcomes = createSourceOutcomeTracker();
 
@@ -511,7 +514,7 @@ const Scheduler = {
                                 rakumaMetrics.trackQuery(sourceOutcomes.onProgress),
                                 item.siteOptions || {},
                                 null,
-                                { kind: 'watch', runType: type, onRakumaFallback: rakumaMetrics.recordFallback }
+                                { kind: 'watch', runType: type, previousYahoo, onRakumaFallback: rakumaMetrics.recordFallback }
                             );
                             if (results && results.length > 0) {
                                 for (const res of results) {
