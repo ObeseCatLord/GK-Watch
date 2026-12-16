@@ -788,22 +788,16 @@ app.get('/api/auth-status', (req, res) => {
 app.get('/api/settings', requireAuth, (req, res) => {
     const settings = Settings.get();
 
-    // Security: HIDE sensitive fields
-    const safeSettings = {
-        ...settings,
-        loginPassword: null, // redacted
-        smtpPass: null,      // redacted
-        hasLoginPassword: !!settings.loginPassword,
-        hasSmtpPass: !!settings.smtpPass
-    };
-
-    res.json(safeSettings);
+    res.json({
+        ...Settings.toPublic(settings),
+        apifySchedule: settings.apifyKey ? require('./scrapers/apifyYahoo').status() : null
+    });
 });
 
 app.post('/api/settings', requireAuth, async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) return res.status(400).json({ error: 'Settings payload must be an object' });
     // Filter out computed fields that shouldn't be saved
-    const { hasLoginPassword, hasSmtpPass, ...settingsToUpdate } = req.body;
+    const { hasLoginPassword, hasSmtpPass, hasApifyKey, apifySchedule, ...settingsToUpdate } = req.body;
 
     // Also filter out null values (redacted passwords sent back)
     const filtered = {};
@@ -1053,7 +1047,10 @@ app.post('/api/run-single/:id', requireAuth, async (req, res) => {
             item.id,
             uniqueResults,
             item.name,
-            { successfulSources: sourceOutcomes.successfulSources() }
+            {
+                successfulSources: sourceOutcomes.successfulSources(),
+                ...(settings.apifyKey ? { retained: Scheduler.retainedYahoo(item) } : {})
+            }
         );
         await Watchlist.updateLastRun(item.id, totalCount);
         Scheduler.recordWatchUpdate(item.id);

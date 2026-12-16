@@ -1084,6 +1084,7 @@ async function searchJauce(query, signal = null) {
 }
 
 module.exports = {
+    mapNativeListing,
     search,
     searchDoorzo,
     hasValidCookies,

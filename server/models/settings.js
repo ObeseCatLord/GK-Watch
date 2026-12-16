@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
     ntfyEnabled: false, ntfyTopic: '', ntfyServer: 'https://ntfy.sh', ntfyPriority: 5,
     enabledSites: { mercari: true, yahoo: true, paypay: true, fril: true, surugaya: true, taobao: false, goofish: false, mandarake: false },
     strictFiltering: { mercari: true, yahoo: true, paypay: true, fril: true, surugaya: true, taobao: true, goofish: true, mandarake: true },
+    apifyKey: '',
     allowYahooInternationalShipping: false,
     concurrency: 3
 };
@@ -118,8 +119,13 @@ function safeLegacyCompare(password, legacyPassword) {
 }
 
 function publicSettings(settings) {
-    const { loginPassword, smtpPass, ...safe } = settings;
-    return { ...safe, loginPassword: null, smtpPass: null, hasLoginPassword: !!loginPassword || safe.hasLoginPassword === true, hasSmtpPass: !!smtpPass || safe.hasSmtpPass === true };
+    const { loginPassword, smtpPass, apifyKey, ...safe } = settings;
+    return {
+        ...safe, loginPassword: null, smtpPass: null,
+        hasApifyKey: !!apifyKey || safe.hasApifyKey === true,
+        hasLoginPassword: !!loginPassword || safe.hasLoginPassword === true,
+        hasSmtpPass: !!smtpPass || safe.hasSmtpPass === true
+    };
 }
 
 function validateUpdate(input) {
@@ -138,6 +144,10 @@ function validateUpdate(input) {
             break;
         case 'smtpHost': validated.smtpHost = requireString(value, key, 253); break;
         case 'smtpUser': validated.smtpUser = requireString(value, key, 254); break;
+        case 'apifyKey':
+            validated.apifyKey = requireString(value, key, 512).trim();
+            if (validated.apifyKey && !/^[A-Za-z0-9_-]{16,512}$/.test(validated.apifyKey)) throw new Error('Invalid Apify token format');
+            break;
         case 'smtpPass': validated.smtpPass = requireString(value, key, 4096); break;
         case 'smtpPort':
             if (!Number.isInteger(value) || value < 1 || value > 65535) throw new Error('smtpPort must be an integer from 1 to 65535');
@@ -185,7 +195,7 @@ const Settings = {
             strictFiltering: { ...DEFAULT_SETTINGS.strictFiltering, ...(isPlainObject(stored.strictFiltering) ? stored.strictFiltering : {}) }
         };
         parsed.smtpPort = normalizeLegacySmtpPort(parsed.smtpPort);
-        for (const secret of ['smtpPass', 'loginPassword']) {
+        for (const secret of ['smtpPass', 'loginPassword', 'apifyKey']) {
             if (parsed[secret] && !(secret === 'loginPassword' && isPasswordHash(parsed[secret]))) {
                 try { parsed[secret] = Encryption.decrypt(parsed[secret]); }
                 catch (error) { console.error(`Stored ${secret} is unusable:`, error.message); parsed[secret] = ''; }
@@ -207,7 +217,11 @@ const Settings = {
         if (updated.loginEnabled && !updated.loginPassword) updated.loginEnabled = false;
 
         const passwordChanged = Object.prototype.hasOwnProperty.call(input, 'loginPassword') || (input.loginEnabled === false && current.loginEnabled);
-        const toSave = { ...updated, smtpPass: updated.smtpPass ? Encryption.encrypt(updated.smtpPass) : '' };
+        const toSave = {
+            ...updated,
+            apifyKey: updated.apifyKey ? Encryption.encrypt(updated.apifyKey) : '',
+            smtpPass: updated.smtpPass ? Encryption.encrypt(updated.smtpPass) : ''
+        };
         const saveAll = db.transaction(() => {
             for (const [key, value] of Object.entries(toSave)) upsertSetting.run(key, JSON.stringify(value));
             if (passwordChanged) revokeSessions.run();

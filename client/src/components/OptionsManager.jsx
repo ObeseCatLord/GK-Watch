@@ -22,6 +22,9 @@ const getLocalTimeZoneName = () => {
 };
 
 const OptionsManager = ({ authenticatedFetch }) => {
+    const [apifyKey, setApifyKey] = useState('');
+    const [apifySaving, setApifySaving] = useState(false);
+    const [apifyError, setApifyError] = useState('');
     const [settings, setSettings] = useState({
         email: '',
         emailEnabled: false,
@@ -235,6 +238,27 @@ const OptionsManager = ({ authenticatedFetch }) => {
         }
     };
 
+
+    const saveApifyKey = async (key) => {
+        setApifySaving(true);
+        setApifyError('');
+        try {
+            await flushSettings();
+            const response = await authenticatedFetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ apifyKey: key })
+            });
+            const data = await response.json();
+            if (!response.ok || data.error) throw new Error(data.error || 'Could not save Apify key');
+            setSettings(current => ({ ...current, hasApifyKey: data.hasApifyKey, apifySchedule: null }));
+            setApifyKey('');
+        } catch (error) {
+            setApifyError(error.message);
+        } finally {
+            setApifySaving(false);
+        }
+    };
 
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
@@ -896,6 +920,27 @@ const OptionsManager = ({ authenticatedFetch }) => {
                                         </label>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginLeft: '24px', marginTop: '2px' }}>
                                             Include items marked as "International Shipping" (国際便).
+                                        </div>
+                                        <div style={{ marginTop: '12px' }}>
+                                            <label htmlFor="apify-key">Apify API key {settings.hasApifyKey && '· Saved'}</label>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                                                <input id="apify-key" type="password" autoComplete="new-password"
+                                                    className="settings-input" style={{ flex: '1 1 140px', minWidth: 0 }}
+                                                    value={apifyKey} onChange={event => setApifyKey(event.target.value)}
+                                                    placeholder={settings.hasApifyKey ? 'Replace key' : 'Paste API key'} />
+                                                <button className="save-btn small" disabled={apifySaving || !apifyKey.trim()}
+                                                    onClick={() => saveApifyKey(apifyKey.trim())}>Save key</button>
+                                                {settings.hasApifyKey && <button disabled={apifySaving}
+                                                    onClick={() => saveApifyKey('')}>Remove key</button>}
+                                            </div>
+                                            <div className="options-description" style={{ marginTop: '6px' }}>
+                                                Scheduled Yahoo searches adjust automatically to a $4.50 budget per 31 days on Apify Free.
+                                                {settings.apifySchedule?.nextAt && <div>
+                                                    Next eligible run {new Date(settings.apifySchedule.nextAt).toLocaleString()}
+                                                </div>}
+                                                {settings.apifySchedule?.message && <div>{settings.apifySchedule.message}</div>}
+                                            </div>
+                                            {apifyError && <div role="alert">{apifyError}</div>}
                                         </div>
                                     </div>
                                 )}

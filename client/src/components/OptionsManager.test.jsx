@@ -13,6 +13,27 @@ describe('OptionsManager Yahoo cookies', () => {
         vi.restoreAllMocks();
     });
 
+    test('saves and removes an Apify token without displaying the saved value', async () => {
+        const authenticatedFetch = vi.fn((url, options = {}) => {
+            if (url === '/api/schedule') return jsonResponse({ intervalMinutes: 60, enabledSlots: [] });
+            if (url !== '/api/settings') return jsonResponse({});
+            if (options.method === 'POST') return jsonResponse({ hasApifyKey: !!JSON.parse(options.body).apifyKey });
+            return jsonResponse({ enabledSites: { yahoo: true }, strictFiltering: { yahoo: true } });
+        });
+        render(<OptionsManager authenticatedFetch={authenticatedFetch} />);
+        const field = await screen.findByLabelText(/Apify API key/);
+        expect(field).toHaveAttribute('type', 'password');
+        fireEvent.change(field, { target: { value: 'apify_api_local_test' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+        const remove = await screen.findByRole('button', { name: 'Remove key' });
+        expect(field).toHaveValue('');
+        fireEvent.click(remove);
+        await waitFor(() => expect(remove).not.toBeInTheDocument());
+        expect(authenticatedFetch).toHaveBeenCalledWith('/api/settings', expect.objectContaining({
+            body: JSON.stringify({ apifyKey: '' })
+        }));
+    });
+
     test('offers optional Yahoo cookie upload without requiring a cookie status check', async () => {
         const authenticatedFetch = vi.fn((url, options = {}) => {
             if (url === '/api/settings' && !options.method) {

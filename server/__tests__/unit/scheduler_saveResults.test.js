@@ -389,3 +389,17 @@ describe('Scheduler.saveResults', () => {
         expect([...outcomes.successfulSources()]).toEqual(['yahoo']);
     });
 });
+
+test('a retained Apify auction survives ordinary searches and cleanup until rechecked', async () => {
+    const watch = await Watchlist.add({ term: 'kit' });
+    const row = { title: 'kit', link: 'https://page.auctions.yahoo.co.jp/jp/auction/a1234567890', source: 'Yahoo' };
+    Scheduler.saveResults(watch.id, [row]);
+    const state = { matches: { kit: [row] }, charges: [] };
+    db.prepare('INSERT INTO settings (key,value) VALUES (?,?)').run('__apify_yahoo_v1', JSON.stringify(state));
+    db.prepare('UPDATE results SET last_seen = ?').run('2026-01-01T00:00:00Z');
+    Cleanup.cleanupExpiredResults();
+    const retained = Scheduler.retainedYahoo(watch);
+    expect(retained.size).toBe(1);
+    expect(Scheduler.saveResults(watch.id, [], '', { successfulSources: new Set(['yahoo']), retained }).totalCount).toBe(1);
+    expect(Scheduler.saveResults(watch.id, [], '', { successfulSources: new Set(), removed: retained }).totalCount).toBe(0);
+});

@@ -115,6 +115,13 @@ function cleanupExpiredResults({ dryRun = false } = {}) {
             AND COALESCE(last_seen, first_seen) < ?
             AND LOWER(COALESCE(source, '')) NOT LIKE '%fril%'
             AND LOWER(COALESCE(source, '')) NOT LIKE '%rakuma%'
+            AND (LOWER(source) NOT LIKE '%yahoo%' OR link NOT IN (
+                SELECT json_extract(auction.value, '$.link')
+                FROM settings AS state, json_each(state.value, '$.matches') AS term,
+                     json_each(term.value) AS auction
+                WHERE state.key = '__apify_yahoo_v1'
+                  AND json_extract(auction.value, '$.link') IS NOT NULL
+            ))
         `;
         stats.wouldRemove = db.prepare(`SELECT COUNT(*) AS count FROM results WHERE ${expiredWhere}`).get(cutoffIso).count;
 

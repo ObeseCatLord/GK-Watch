@@ -306,6 +306,10 @@ const stmts = {
 };
 
 const Scheduler = {
+    retainedYahoo(item) {
+        const apify = require('./scrapers/apifyYahoo');
+        return new Set(apify.forWatch(apify.read().matches, item).map(listingKey));
+    },
     isRunning: false,
     progress: null,
     shouldAbort: false,
@@ -447,6 +451,30 @@ const Scheduler = {
         Scheduler.watchUpdates.clear();
 
         const allNewItems = {};
+        async function notify(item, newItems, favoritePriceUpdates) {
+            const digestItemsByLink = new Map((allNewItems[item.name] || []).map(row => [row.link, row]));
+            for (const newItem of newItems || []) {
+                digestItemsByLink.set(newItem.link, newItem);
+            }
+            for (const priceUpdate of favoritePriceUpdates || []) {
+                digestItemsByLink.set(priceUpdate.link, priceUpdate);
+            }
+            const digestItems = Array.from(digestItemsByLink.values());
+
+            if (digestItems.length > 0 && item.emailNotify !== false) {
+                allNewItems[item.name] = digestItems;
+            }
+
+            if (newItems && newItems.length > 0) {
+                if (item.priority === true) {
+                    try {
+                        await NtfyService.sendPriorityAlert(item.name || item.term, newItems);
+                    } catch (notificationError) {
+                        console.error(`[Batch] Priority notification failed for ${item.name}:`, notificationError.message);
+                    }
+                }
+            }
+        }
         const batchStartedAt = Date.now();
         const rakumaMetrics = createRakumaBatchMetrics();
 
@@ -460,6 +488,14 @@ const Scheduler = {
             // Settings are persisted user data; normalize at point-of-use so a
             // zero, negative, NaN, or excessive value cannot stall iteration.
             const settings = Settings.get();
+            const apify = require('./scrapers/apifyYahoo');
+            const priorMatches = settings.apifyKey ? apify.read().matches : {};
+            const supplemental = type === 'scheduled' && settings.apifyKey
+                ? apify.search(items, settings).catch(() => {
+                    console.error('[Apify] Could not complete supplemental search');
+                    return null;
+                }) : null;
+            const ordinaryYahoo = new Map();
             const concurrency = normalizeConcurrency(settings && settings.concurrency);
 
             for (let idx = startIndex; idx < items.length; idx += concurrency) {
@@ -495,8 +531,9 @@ const Scheduler = {
                     };
 
                     const terms = item.terms || [item.term];
+                    const retained = new Set(apify.forWatch(priorMatches, item).map(listingKey));
                     const previousYahoo = stmts.getResultsByWatchId.all(item.id).filter(row =>
-                        row.source === 'Yahoo' && !row.hidden && (!row.endTime || Date.parse(row.endTime) > Date.now())
+                        row.source === 'Yahoo' && !retained.has(listingKey(row)) && !row.hidden && (!row.endTime || Date.parse(row.endTime) > Date.now())
                     );
                     const uniqueResultsMap = new Map();
                     const sourceOutcomes = createSourceOutcomeTracker();
@@ -532,6 +569,7 @@ const Scheduler = {
                     }));
 
                     const uniqueResults = Array.from(uniqueResultsMap.values());
+                    ordinaryYahoo.set(item.id, new Set(uniqueResults.filter(row => sourceKey(row.source) === 'yahoo').map(listingKey)));
 
                     try {
                         BlockedItems.recordSeen(uniqueResults);
@@ -549,39 +587,61 @@ const Scheduler = {
                             item.id,
                             filtered,
                             item.name,
-                            { successfulSources: sourceOutcomes.successfulSources() }
+                            { successfulSources: sourceOutcomes.successfulSources(), retained }
                         );
                         await Watchlist.updateLastRun(item.id, totalCount);
                         Scheduler.recordWatchUpdate(item.id);
 
-                        const digestItemsByLink = new Map();
-                        for (const newItem of newItems || []) {
-                            digestItemsByLink.set(newItem.link, newItem);
-                        }
-                        for (const priceUpdate of favoritePriceUpdates || []) {
-                            digestItemsByLink.set(priceUpdate.link, priceUpdate);
-                        }
-                        const digestItems = Array.from(digestItemsByLink.values());
-
-                        if (digestItems.length > 0 && item.emailNotify !== false) {
-                            allNewItems[item.name] = digestItems;
-                        }
-
-                        if (newItems && newItems.length > 0) {
-                            if (item.priority === true) {
-                                try {
-                                    await NtfyService.sendPriorityAlert(item.name || item.term, newItems);
-                                } catch (notificationError) {
-                                    console.error(`[Batch] Priority notification failed for ${item.name}:`, notificationError.message);
-                                }
-                            }
-                        }
+                        await notify(item, newItems, favoritePriceUpdates);
                     } catch (err) {
                         console.error(`[Batch] Error saving results for ${item.name}:`, err);
                     }
                 }));
 
                 // No need for persist intervals - SQLite auto-commits
+            }
+
+            const ordinaryMs = Date.now() - batchStartedAt;
+            const fresh = await supplemental;
+            if (fresh && !Scheduler.shouldAbort) {
+                const checked = Object.fromEntries(fresh);
+                const retainedMatches = apify.read().nextMatches;
+                let saveFailed = false;
+                let added = 0;
+                let overlaps = 0;
+                for (const item of await Watchlist.getAll()) {
+                    // A resumed batch may have saved the ordinary rows for earlier
+                    // watches before the supplemental dataset became available.
+                    const seen = ordinaryYahoo.get(item.id) || new Set();
+                    const current = apify.forWatch(checked, item);
+                    const extra = new Map();
+                    for (const row of current) {
+                        if (seen.has(listingKey(row))) overlaps++;
+                        else extra.set(row.link, row);
+                    }
+                    const removed = new Set(apify.forWatch(priorMatches, item).map(listingKey));
+                    for (const row of apify.forWatch(retainedMatches, item)) removed.delete(listingKey(row));
+                    for (const key of seen) removed.delete(key);
+                    if (!extra.size && !removed.size) continue;
+                    try {
+                        const excluded = (item.filters || []).map(term => term.toLowerCase());
+                        const rows = Blacklist.filterResults([...extra.values()]).filter(row =>
+                            !excluded.some(term => row.title.toLowerCase().includes(term)));
+                        BlockedItems.recordSeen(rows);
+                        const saved = Scheduler.saveResults(item.id, rows, item.name, {
+                            successfulSources: new Set(), removed
+                        });
+                        added += saved.newItems.length;
+                        await Watchlist.updateLastRun(item.id, saved.totalCount);
+                        Scheduler.recordWatchUpdate(item.id);
+                        await notify(item, saved.newItems, saved.favoritePriceUpdates);
+                    } catch (error) {
+                        saveFailed = true;
+                        console.error('[Apify] Could not save watch', item.id, error.message);
+                    }
+                }
+                if (!saveFailed) apify.finish();
+                console.log('[Apify] Comparison ' + JSON.stringify({ ordinaryMs, overlaps, added }));
             }
 
             // Send digest if completed
@@ -782,7 +842,8 @@ const Scheduler = {
                     continue;
                 }
 
-                if (successfulSources && !successfulSources.has(source)) {
+                if (source === 'yahoo' && searchStatus?.retained?.has(listingKey(item))) continue;
+                if (successfulSources && !successfulSources.has(source) && !searchStatus.removed?.has(listingKey(item))) {
                     continue;
                 }
 
